@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildProfile,
+  buildReturnRedirect,
   encodeResultData,
   handleRequest,
   isValidUDID,
   parseDeviceAttributes,
+  validateReturnUrl,
 } from "../src/index.js";
 
 const ORIGIN = "https://rm-udid.rmcpmstore.workers.dev";
@@ -37,7 +39,7 @@ test("首頁包含下載入口、步驟與版本標記", async () => {
   assert.match(html, /取得你的 UDID/);
   assert.match(html, /href="\/profile\.mobileconfig"/);
   assert.match(html, /VPN 與裝置管理/);
-  assert.match(html, /v2026\.12\.14-3/);
+  assert.match(html, /v2026\.12\.14-4/);
   assert.equal(response.headers.get("cache-control"), "no-store, max-age=0");
 });
 
@@ -132,7 +134,7 @@ test("health、404 與錯誤 method", async () => {
   assert.deepEqual(await health.json(), {
     ok: true,
     service: "rm-udid",
-    version: "v2026.12.14-3",
+    version: "v2026.12.14-4",
   });
 
   const missing = await handleRequest(new Request(`${ORIGIN}/missing`));
@@ -144,3 +146,59 @@ test("health、404 與錯誤 method", async () => {
   assert.equal(wrongMethod.status, 405);
 });
 
+
+
+test("return 白名單：只允許 RM STUDIO 商店，防 open redirect", () => {
+  assert.ok(validateReturnUrl("https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout"));
+  assert.equal(validateReturnUrl("https://evil.example/RM-STUDIO-Store/"), null);
+  assert.equal(validateReturnUrl("https://rmtechstudio.github.io.evil.example/RM-STUDIO-Store/"), null);
+  assert.equal(validateReturnUrl("https://rmtechstudio.github.io/Other/"), null);
+  assert.equal(validateReturnUrl("http://rmtechstudio.github.io/RM-STUDIO-Store/"), null);
+  assert.equal(validateReturnUrl(""), null);
+  assert.equal(validateReturnUrl(null), null);
+});
+
+test("buildReturnRedirect 把 udid 放進 hash query", () => {
+  const back = validateReturnUrl("https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout");
+  assert.equal(buildReturnRedirect(back, SAMPLE_UDID),
+    `https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout?udid=${SAMPLE_UDID}`);
+});
+
+test("callback 帶合法 return 時跳回商店結帳頁並帶 UDID", async () => {
+  const ret = encodeURIComponent("https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout");
+  const response = await handleRequest(
+    new Request(`${ORIGIN}/callback?return=${ret}`, {
+      method: "POST",
+      body: callbackPlist(),
+      headers: { "content-type": "application/x-apple-aspen-config" },
+    }),
+  );
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get("location"),
+    `https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout?udid=${SAMPLE_UDID}`);
+});
+
+test("callback 帶不合法 return 時維持原結果頁", async () => {
+  const ret = encodeURIComponent("https://evil.example/steal");
+  const response = await handleRequest(
+    new Request(`${ORIGIN}/callback?return=${ret}`, {
+      method: "POST",
+      body: callbackPlist(),
+    }),
+  );
+  assert.equal(response.status, 301);
+  const location = new URL(response.headers.get("location"));
+  assert.equal(location.origin, ORIGIN);
+  assert.equal(location.pathname, "/result");
+});
+
+test("profile 帶合法 return 時 callback URL 含 return，不合法則不帶", async () => {
+  const ret = encodeURIComponent("https://rmtechstudio.github.io/RM-STUDIO-Store/#/checkout");
+  const ok = await (await handleRequest(
+    new Request(`${ORIGIN}/profile.mobileconfig?return=${ret}`))).text();
+  assert.match(ok, /\/callback\?return=https%3A%2F%2Frmtechstudio\.github\.io/);
+  const bad = await (await handleRequest(
+    new Request(`${ORIGIN}/profile.mobileconfig?return=${encodeURIComponent("https://evil.example/")}`))).text();
+  assert.match(bad, /<string>https:\/\/rm-udid\.rmcpmstore\.workers\.dev\/callback<\/string>/);
+  assert.doesNotMatch(bad, /evil/);
+});
