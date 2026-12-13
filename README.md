@@ -25,7 +25,6 @@ RM STUDIO 的 iPhone / iPad UDID 取得網站，單一 Cloudflare Worker、無�
 - `POST /callback`：接收 iOS 簽署 plist 並導回結果頁
 - `GET /result`：結果頁（與首頁共用介面）
 - `GET /health`：健康檢查
-- `GET /logo.png`：RM STUDIO logo
 
 ## 本機測試
 
@@ -47,4 +46,4 @@ https://rm-udid.rmcpmstore.workers.dev/
 
 描述檔目前未使用憑證簽署，iOS 安裝時可能顯示「未驗證」。網站已在下載按鈕下方說明，並告知客人安裝前可檢查描述檔內容。
 
-版本：`v2026.12.14-2`
+版本：`v2026.12.14-3`
