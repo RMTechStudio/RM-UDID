@@ -7,9 +7,36 @@
 // 4. Worker 解析後以 301 導回 /result，資料只放在 URL fragment。
 // 5. 結果頁讀取 fragment 後立即從網址列移除，不寫入任何資料庫。
 
-export const VERSION = "v2026.12.14-3";
+export const VERSION = "v2026.12.14-4";
 const MAX_CALLBACK_BYTES = 128 * 1024;
 const ALLOWED_ATTRIBUTES = new Set(["UDID", "PRODUCT", "VERSION"]);
+// 商店結帳整合：?return=<商店結帳頁> 時，callback 取得 UDID 後跳回商店
+// 並帶 udid 自動填入。return 只允許 RM STUDIO 商店路徑，防 open redirect。
+export const ALLOWED_RETURN_PREFIX = "https://rmtechstudio.github.io/RM-STUDIO-Store/";
+
+export function validateReturnUrl(value) {
+  if (typeof value !== "string" || !value.startsWith(ALLOWED_RETURN_PREFIX)) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.hostname !== "rmtechstudio.github.io") return null;
+    if (!url.pathname.startsWith("/RM-STUDIO-Store/")) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+// 商店是 hash 路由（#/checkout），udid 要放進 hash 的 query 才讀得到。
+export function buildReturnRedirect(returnUrl, udid) {
+  const url = new URL(returnUrl.toString());
+  if (url.hash) {
+    const sep = url.hash.includes("?") ? "&" : "?";
+    url.hash = `${url.hash}${sep}udid=${encodeURIComponent(udid)}`;
+  } else {
+    url.searchParams.set("udid", udid);
+  }
+  return url.toString();
+}
 
 export function xmlEscape(value) {
   return String(value)
@@ -329,6 +356,13 @@ function homePage() {
 
   var downloadButton = document.getElementById('downloadButton');
   var downloadHint = document.getElementById('downloadHint');
+  try {
+    var returnParam = new URLSearchParams(window.location.search).get('return') || '';
+    if (returnParam.indexOf('https://rmtechstudio.github.io/RM-STUDIO-Store/') === 0) {
+      downloadButton.href = '/profile.mobileconfig?return=' + encodeURIComponent(returnParam);
+      downloadHint.textContent = '你正在為商店訂單取得 UDID：下載並安裝描述檔後，會自動跳回商店結帳頁並填好 UDID，不用複製貼上。';
+    }
+  } catch (error) { /* 維持一般流程 */ }
   downloadButton.addEventListener('click', function () {
     downloadHint.textContent = '下載後請開啟「設定 → 已下載描述檔」並安裝；完成後會自動回到本頁。';
   });
@@ -436,8 +470,10 @@ export async function handleRequest(request) {
 
   if (url.pathname === "/profile.mobileconfig") {
     if (method !== "GET" && method !== "HEAD") return textResponse("Method Not Allowed", 405);
-    const callbackURL = new URL("/callback", url.origin).toString();
-    const profile = buildProfile(callbackURL);
+    const callback = new URL("/callback", url.origin);
+    const returnUrl = validateReturnUrl(url.searchParams.get("return") || "");
+    if (returnUrl) callback.searchParams.set("return", returnUrl.toString());
+    const profile = buildProfile(callback.toString());
     return new Response(method === "HEAD" ? null : profile, {
       status: 200,
       headers: {
@@ -478,6 +514,17 @@ export async function handleRequest(request) {
     const version = /^[A-Za-z0-9._-]{1,32}$/.test(attributes.VERSION || "")
       ? attributes.VERSION
       : "";
+    const returnUrl = validateReturnUrl(url.searchParams.get("return") || "");
+    if (returnUrl) {
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: buildReturnRedirect(returnUrl, udid),
+          "Cache-Control": "no-store, max-age=0",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
     const data = encodeResultData({ udid, product, version });
     const location = new URL("/result", url.origin);
     location.hash = `data=${data}`;
