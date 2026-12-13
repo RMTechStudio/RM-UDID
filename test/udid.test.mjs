@@ -37,8 +37,7 @@ test("首頁包含下載入口、步驟與版本標記", async () => {
   assert.match(html, /取得你的 UDID/);
   assert.match(html, /href="\/profile\.mobileconfig"/);
   assert.match(html, /VPN 與裝置管理/);
-  assert.match(html, /src="\/logo\.png" alt="RM STUDIO"/);
-  assert.match(html, /v2026\.12\.14-2/);
+  assert.match(html, /v2026\.12\.14-3/);
   assert.equal(response.headers.get("cache-control"), "no-store, max-age=0");
 });
 
@@ -133,7 +132,7 @@ test("health、404 與錯誤 method", async () => {
   assert.deepEqual(await health.json(), {
     ok: true,
     service: "rm-udid",
-    version: "v2026.12.14-2",
+    version: "v2026.12.14-3",
   });
 
   const missing = await handleRequest(new Request(`${ORIGIN}/missing`));
@@ -145,10 +144,3 @@ test("health、404 與錯誤 method", async () => {
   assert.equal(wrongMethod.status, 405);
 });
 
-test("logo 路由回傳 PNG", async () => {
-  const response = await handleRequest(new Request(`${ORIGIN}/logo.png`));
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("content-type"), "image/png");
-  assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-});
